@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # "Este commit ya tiene imagen?" Evita reconstruir lo que ya existe: una imagen por commit.
 #
-# Uso: image_exists.sh <sha>   -> imprime true|false
+# Uso: image_exists.sh <sha>   -> imprime true|false ojo aqui
 #
 # Modos (IMAGE_CHECK):
 #   runs (por defecto, dummy)  hay un run de gitflow.cicd.yaml con ese head_sha cuyo job "Build + push imagen"
