@@ -33,12 +33,16 @@ Hotfix: botón **Hotfix** → `hotfix/X.Y.(Z+1)` desde main → pushear el fix �
 
 Si PRO falla: `main`, tag y Release no se tocan y la rama sigue viva. Fallo transitorio → **Re-run failed jobs** (idempotente). Bug → fix en la rama (nueva imagen `rc.N`) y se vuelve a promover.
 
+## Una imagen por commit
+Antes de construir, `setup` ejecuta `scripts/image_exists.sh`: si el commit ya tiene un build OK, `build` y `scan` se saltan y DEV/PRE redespliegan la imagen existente (`sha-<sha7>`). Lanzar **Run workflow** o **Re-run** sobre el mismo commit no crea otra `prerelease.N`. Un commit nuevo siempre construye.
+
 ## Workflows
 | Archivo | Qué hace |
 |---|---|
 | `gitflow.cicd.yaml` | pipeline completo: calidad, build, scan, DEV/PRE, promoción a PRO, finalize y syncs |
 | `cut-release.yaml` (Release) | botón: crea `release/X.Y.Z` en el último commit validado en PRE (falla si ya hay una abierta) |
 | `cut-hotfix.yaml` (Hotfix) | botón: crea `hotfix/X.Y.(Z+1)` desde main |
+| `scripts/image_exists.sh` | decide si el commit ya tiene imagen (evita rebuilds) |
 | `scripts/validated.sh` | decide "validado en PRE" y "último commit validado" con la API de deployments |
 | `pr-title.yaml` | exige Conventional Commits en el título de PRs a develop |
 

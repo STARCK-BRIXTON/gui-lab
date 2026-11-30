@@ -58,6 +58,10 @@ jobs:
       image_tag: ${{ steps.semver.outputs.image_tag }}
       rc_image: ${{ steps.semver.outputs.rc_image }}
       sha_tag: ${{ steps.semver.outputs.sha_tag }}
+      image_exists: ${{ steps.image.outputs.exists }}
+      # si el commit ya tiene imagen no se reconstruye: se despliega la que existe (sha-<sha7>)
+      dev_tag: ${{ steps.image.outputs.exists == 'true' && steps.semver.outputs.sha_tag || steps.semver.outputs.image_tag }}
+      pre_tag: ${{ steps.image.outputs.exists == 'true' && steps.semver.outputs.kind == 'rc' && steps.semver.outputs.sha_tag || steps.semver.outputs.rc_image }}
       pre_frozen: ${{ steps.freeze.outputs.frozen }}
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +84,17 @@ jobs:
           BUILD_N: ${{ github.run_number }}
           PRE_VALIDATED: ${{ steps.validated.outputs.pre_validated }}
         run: .github/scripts/semver.sh "$BRANCH" version.json
+      - name: Este commit ya tiene imagen? (una imagen por commit, no se reconstruye)
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ steps.semver.outputs.kind }}
+        run: |
+          EXISTS=false
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" && ( "$KIND" == "prerelease" || "$KIND" == "rc" ) ]]; then
+            EXISTS=$(.github/scripts/image_exists.sh "$GITHUB_SHA" || echo false)   # ante un error de consulta, se construye
+          fi
+          echo "exists=$EXISTS" >> "$GITHUB_OUTPUT"
       - name: PRE congelado si hay release/hotfix abierto
         id: freeze
         run: |
@@ -89,9 +104,9 @@ jobs:
         run: |
           {
             echo "### Version"
-            echo "| kind | version | imagen build | imagen PRE | sha | validado en PRE | PRE congelado |"
-            echo "|---|---|---|---|---|---|---|"
-            echo "| ${{ steps.semver.outputs.kind }} | ${{ steps.semver.outputs.version }} | ${{ steps.semver.outputs.image_tag }} | ${{ steps.semver.outputs.rc_image }} | ${{ steps.semver.outputs.sha_tag }} | ${{ steps.validated.outputs.pre_validated }} | ${{ steps.freeze.outputs.frozen }} |"
+            echo "| kind | version | imagen build | imagen PRE | sha | imagen ya existe | validado en PRE | PRE congelado |"
+            echo "|---|---|---|---|---|---|---|---|"
+            echo "| ${{ steps.semver.outputs.kind }} | ${{ steps.semver.outputs.version }} | ${{ steps.semver.outputs.image_tag }} | ${{ steps.semver.outputs.rc_image }} | ${{ steps.semver.outputs.sha_tag }} | ${{ steps.image.outputs.exists }} | ${{ steps.validated.outputs.pre_validated }} | ${{ steps.freeze.outputs.frozen }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────── Calidad: feature/*, PRs, develop y fixes de release/hotfix ─────────────
@@ -122,7 +137,8 @@ jobs:
   build:
     name: Build + push imagen (dummy)
     needs: [setup, sonarqube]
-    if: github.event_name != 'pull_request' && contains(fromJSON('["prerelease","rc"]'), needs.setup.outputs.kind)
+    # solo si el commit no tiene imagen todavia (dispatch o re-run sobre el mismo commit no reconstruyen)
+    if: github.event_name != 'pull_request' && contains(fromJSON('["prerelease","rc"]'), needs.setup.outputs.kind) && needs.setup.outputs.image_exists != 'true'
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.img.outputs.digest }}
@@ -141,6 +157,7 @@ jobs:
   scan:
     name: Scan imagen (anchore, dummy)
     needs: [setup, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}   # se salta si la imagen ya existia (ya se escaneo)
     runs-on: ubuntu-latest
     steps:
       - run: |
@@ -156,8 +173,11 @@ jobs:
   # ───────────── DEV -> PRE ─────────────
   deploy-dev:
     name: Deploy DEV (dummy)
-    needs: [setup, scan]
-    if: needs.setup.outputs.kind == 'prerelease'
+    needs: [setup, sonarqube, scan]
+    # scan se salta si la imagen ya existe: se redespliega la existente
+    if: |
+      !cancelled() && needs.setup.outputs.kind == 'prerelease' && needs.sonarqube.result == 'success' &&
+      (needs.scan.result == 'success' || needs.setup.outputs.image_exists == 'true')
     runs-on: ubuntu-latest
     environment: dev
     concurrency:
@@ -165,25 +185,26 @@ jobs:
       cancel-in-progress: false
     steps:
       - run: |
-          echo "helm upgrade --install $APP chart/ -n dev --atomic --wait --set image.tag=${{ needs.setup.outputs.image_tag }}"
-          echo "Desplegado ${{ needs.setup.outputs.image_tag }} en DEV"
+          echo "helm upgrade --install $APP chart/ -n dev --atomic --wait --set image.tag=${{ needs.setup.outputs.dev_tag }}"
+          echo "Desplegado ${{ needs.setup.outputs.dev_tag }} en DEV (imagen ya existente: ${{ needs.setup.outputs.image_exists }})"
 
   clone-pre:
     name: Clone imagen dev -> pre (dummy)
     needs: [setup, build, deploy-dev]
-    if: needs.setup.outputs.pre_frozen != 'true'
+    if: ${{ !cancelled() && needs.deploy-dev.result == 'success' && needs.setup.outputs.pre_frozen != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "az acr import --name acrlab-pre --source $ACR/$APP:${{ needs.setup.outputs.image_tag }} --image $APP:${{ needs.setup.outputs.rc_image }} --image $APP:${{ needs.setup.outputs.sha_tag }}"
-          echo "Digest ${{ needs.build.outputs.digest }} (mismo digest, sin rebuild)"
+          echo "az acr import --name acrlab-pre --source $ACR/$APP:${{ needs.setup.outputs.sha_tag }} --image $APP:${{ needs.setup.outputs.rc_image }} --image $APP:${{ needs.setup.outputs.sha_tag }}"
+          echo "Digest ${{ needs.build.outputs.digest || '(imagen ya existente)' }} (mismo digest, sin rebuild)"
 
   deploy-pre:
     name: Deploy PRE (dummy)
-    needs: [setup, scan, clone-pre]
+    needs: [setup, sonarqube, scan, clone-pre]
     # develop: tras clone (si PRE no esta congelado). rc (fix de release/hotfix): directo tras el scan.
     if: |
-      !cancelled() && needs.scan.result == 'success' &&
+      !cancelled() && needs.sonarqube.result == 'success' &&
+      (needs.scan.result == 'success' || needs.setup.outputs.image_exists == 'true') &&
       ((needs.setup.outputs.kind == 'prerelease' && needs.clone-pre.result == 'success') ||
        needs.setup.outputs.kind == 'rc')
     runs-on: ubuntu-latest
@@ -193,8 +214,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - run: |
-          echo "helm upgrade --install $APP chart/ -n pre --atomic --wait --set image.tag=${{ needs.setup.outputs.rc_image }}"
-          echo "Desplegado ${{ needs.setup.outputs.rc_image }} en PRE (deployment OK = commit validado en PRE)"
+          echo "helm upgrade --install $APP chart/ -n pre --atomic --wait --set image.tag=${{ needs.setup.outputs.pre_tag }}"
+          echo "Desplegado ${{ needs.setup.outputs.pre_tag }} en PRE (deployment OK = commit validado en PRE)"
 
   # ───────────── Promocion a PRO desde release/* o hotfix/* ─────────────
   retag:

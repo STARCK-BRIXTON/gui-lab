@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pruebas de semver.sh y validated.sh en un repo git temporal. Uso: bash .github/scripts/semver.test.sh
 set -uo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"; S="$HERE/semver.sh"; V="$HERE/validated.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"; S="$HERE/semver.sh"; V="$HERE/validated.sh"; IE="$HERE/image_exists.sh"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 echo '{"version":"1.0.0"}' > "$T/version.json"
 cd "$T"; git init -q -b main; git config user.email t@t; git config user.name t
@@ -79,6 +79,10 @@ case "\$2" in
   */deployments/3/statuses) echo true ;;   # ya esta en main (publicado)
   */deployments/2/statuses) echo true ;;   # validado, en develop, no en main
   */deployments/1/statuses) echo true ;;
+  *workflows/gitflow.cicd.yaml/runs?head_sha=$SHA_OK*) printf '11\n12\n' ;;   # commit con imagen: 2 runs
+  *workflows/gitflow.cicd.yaml/runs?head_sha=*) ;;                              # commit sin runs
+  */actions/runs/11/jobs*) echo '{"jobs":[{"name":"Build + push imagen (dummy)","conclusion":"failure"}]}' ;;
+  */actions/runs/12/jobs*) echo '{"jobs":[{"name":"Unit tests (dummy)","conclusion":"success"},{"name":"Build + push imagen (dummy)","conclusion":"success"}]}' ;;
   *) echo false ;;
 esac
 GH
@@ -87,5 +91,9 @@ export PATH="$T/bin:$PATH" GITHUB_REPOSITORY=o/r
 eq "validated.sh <sha> true" "$("$V" "$SHA_OK")" true
 eq "validated.sh <sha> false" "$("$V" "$(git rev-parse HEAD)")" false
 eq "--latest ignora lo ya publicado en main" "$("$V" --latest develop main)" "$SHA_OK"
+
+# image_exists.sh: una imagen por commit (solo construye si el commit no tiene build OK)
+eq "image_exists: commit con build OK en algun run -> true" "$("$IE" "$SHA_OK")" true
+eq "image_exists: commit sin runs -> false" "$("$IE" "$(git rev-parse HEAD)")" false
 
 echo "ok=$pass fail=$fail"; [[ $fail -eq 0 ]]
