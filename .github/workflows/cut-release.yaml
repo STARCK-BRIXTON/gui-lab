@@ -18,7 +18,7 @@ jobs:
     env:
       HAS_PAT: ${{ secrets.GITFLOW_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: develop
           fetch-depth: 0
