@@ -236,6 +236,8 @@ jobs:
   deploy-pro:
     name: Deploy PRO (dummy, gated)
     needs: [setup, retag]
+    # En promote, deploy-pre/build/scan quedan skipped; sin !cancelled() el skip se propaga a todo lo que cuelga de ellos
+    if: ${{ !cancelled() && needs.retag.result == 'success' }}
     runs-on: ubuntu-latest
     # Settings > Environments > pro > Required reviewers (Gated approval) y Deployment branches: release/**, hotfix/**
     environment: pro
@@ -256,6 +258,7 @@ jobs:
   finalize:
     name: Merge a main + tag + Release
     needs: [setup, deploy-pro]
+    if: ${{ !cancelled() && needs.deploy-pro.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -286,6 +289,7 @@ jobs:
   sync-develop:
     name: Merge main -> develop
     needs: [setup, finalize]
+    if: ${{ !cancelled() && needs.finalize.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       HAS_PAT: ${{ secrets.GITFLOW_TOKEN != '' }}
@@ -327,7 +331,7 @@ jobs:
   sync-release:
     name: Merge main -> release abierta
     needs: [setup, finalize]
-    if: startsWith(github.ref_name, 'hotfix/')
+    if: ${{ !cancelled() && needs.finalize.result == 'success' && startsWith(github.ref_name, 'hotfix/') }}
     runs-on: ubuntu-latest
     env:
       HAS_PAT: ${{ secrets.GITFLOW_TOKEN != '' }}
