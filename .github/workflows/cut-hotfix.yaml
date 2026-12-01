@@ -2,7 +2,7 @@ name: Hotfix
 
 # Boton: crea hotfix/X.Y.(Z+1) desde main (patch+1 del ultimo estable). La rama nace sin commits
 # (noop) y congela PRE. Se pushea el fix: el pipeline hace tests + sonar + build + scan, tag rc.N,
-# deploy PRE y promociona a PRO (aprobacion gated) desde la propia rama; despues sync a develop y release abierta.
+# deploy PRE y promociona a PRO (aprobacion gated) desde la propia rama; despues sync a develop y release abierta.top
 
 on:
   workflow_dispatch:
