@@ -1,4 +1,4 @@
-# gui-lab: laboratorio GitFlow + SemVer automático (v4)
+# gui-lab: laboratorio GitFlow + SemVer automático (v4) top
 
 Pipeline dummy que reproduce [docs/gitflow-v4.png](docs/gitflow-v4.png). Docker/ACR/AKS/Helm/Sonar/Anchore son `echo`; lo real es el versionado, el tageo, la promoción y la sincronización de ramas.
 
